@@ -1,0 +1,204 @@
+"""Media item endpoints: list/search, detail, create, library PATCH."""
+
+from __future__ import annotations
+
+import math
+import re
+from typing import Annotated
+
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from sqlalchemy.orm import Session
+
+from app.database.models import CategoryCode
+from app.database.session import get_db
+from app.importers.base import resolve_outbound_proxy
+from app.schemas.media import (
+    FormatCountRead,
+    LibraryEntryRead,
+    LibraryEntryUpdate,
+    MediaItemCreate,
+    MediaItemRead,
+    MediaListResponse,
+    PublicationStatusFilterParam,
+    ReleaseStateParam,
+    SortField,
+    SortOrder,
+    StatusFilterParam,
+)
+from app.services import media as media_service
+
+router = APIRouter(prefix="/media", tags=["media"])
+
+
+@router.get("", response_model=MediaListResponse)
+def list_media(
+    q: Annotated[str | None, Query(description="Поиск по названиям (RU/оригинал/EN)")] = None,
+    category: Annotated[CategoryCode | None, Query(description="Код категории")] = None,
+    status: Annotated[StatusFilterParam | None, Query(description="Фильтр по статусу библиотеки")] = None,
+    is_favorite: Annotated[bool | None, Query(description="Только избранное / не избранное")] = None,
+    include_archived: Annotated[
+        bool, Query(description="Включать скрытые со статусом 'Не хочу'")
+    ] = False,
+    year: Annotated[int | None, Query(ge=1800, le=2100, description="Конкретный год выхода")] = None,
+    year_from: Annotated[int | None, Query(ge=1800, le=2100, description="Год выхода от")] = None,
+    year_to: Annotated[int | None, Query(ge=1800, le=2100, description="Год выхода до")] = None,
+    release_state: Annotated[
+        ReleaseStateParam | None, Query(description="Фильтр по выходу: released / unreleased")
+    ] = None,
+    publication_status: Annotated[
+        PublicationStatusFilterParam | None,
+        Query(description="Фильтр по статусу выпуска (completed, ongoing, hiatus, cancelled)"),
+    ] = None,
+    source_format: Annotated[
+        str | None,
+        Query(max_length=32, description="Фильтр по формату (manga, manhwa, manhua, comic, web_comic и т.д.)"),
+    ] = None,
+    sort: Annotated[SortField, Query(description="Поле сортировки")] = media_service.DEFAULT_SORT_FIELD,
+    order: Annotated[SortOrder, Query(description="Направление сортировки")] = media_service.DEFAULT_SORT_ORDER,
+    page: Annotated[int, Query(ge=1, description="Номер страницы")] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100, description="Размер страницы")] = 20,
+    db: Session = Depends(get_db),
+) -> MediaListResponse:
+    items, total = media_service.list_media(
+        db,
+        q=q,
+        category=category,
+        status=status,
+        is_favorite=is_favorite,
+        include_archived=include_archived,
+        year=year,
+        year_from=year_from,
+        year_to=year_to,
+        release_state=release_state,
+        publication_status=publication_status,
+        source_format=source_format,
+        sort=sort,
+        order=order,
+        page=page,
+        page_size=page_size,
+    )
+    return MediaListResponse(
+        items=[media_service.media_item_to_read(item) for item in items],
+        total=total,
+        page=page,
+        page_size=page_size,
+        pages=math.ceil(total / page_size) if total else 0,
+    )
+
+
+@router.post("", response_model=MediaItemRead, status_code=status.HTTP_201_CREATED)
+def create_media(payload: MediaItemCreate, db: Session = Depends(get_db)) -> MediaItemRead:
+    item = media_service.create_media(db, payload)
+    return media_service.media_item_to_read(item)
+
+
+_TMDB_IMAGE_SIZES = {"w500", "w1280", "original"}
+_TMDB_IMAGE_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+@router.get("/tmdb-image/{size}/{file_name}")
+def proxy_tmdb_image(size: str, file_name: str) -> Response:
+    """Proxy TMDB poster/backdrop images through the configured outbound proxy."""
+    if size not in _TMDB_IMAGE_SIZES or not _TMDB_IMAGE_NAME_RE.fullmatch(file_name):
+        raise HTTPException(status_code=422, detail="Invalid TMDB image path")
+
+    url = f"https://image.tmdb.org/t/p/{size}/{file_name}"
+    try:
+        with httpx.Client(
+            proxy=resolve_outbound_proxy(),
+            trust_env=False,
+            timeout=15.0,
+        ) as client:
+            upstream = client.get(url)
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=f"TMDB image fetch failed: {exc}") from exc
+
+    if upstream.status_code != 200:
+        raise HTTPException(status_code=404, detail="Image not found")
+
+    return Response(
+        content=upstream.content,
+        media_type=upstream.headers.get("content-type", "image/jpeg"),
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
+
+
+_MANGADEX_ID_RE = re.compile(r"^[0-9a-fA-F-]{36}$")
+_MANGADEX_FILE_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+@router.get("/mangadex-cover/{manga_id}/{file_name}")
+def proxy_mangadex_cover(manga_id: str, file_name: str) -> Response:
+    """Proxy MangaDex cover images without sending browser Referer headers."""
+    if not _MANGADEX_ID_RE.fullmatch(manga_id) or not _MANGADEX_FILE_RE.fullmatch(file_name):
+        raise HTTPException(status_code=422, detail="Invalid MangaDex cover path")
+
+    url = f"https://uploads.mangadex.org/covers/{manga_id}/{file_name}"
+    headers = {"User-Agent": "MediaVault/1.0 (local-catalog)"}
+    upstream: httpx.Response | None = None
+
+    proxy = resolve_outbound_proxy()
+    if proxy:
+        try:
+            with httpx.Client(proxy=proxy, trust_env=False, timeout=15.0) as client:
+                upstream = client.get(url, headers=headers)
+        except httpx.HTTPError:
+            upstream = None
+
+    if upstream is None:
+        try:
+            with httpx.Client(trust_env=False, timeout=15.0) as client:
+                upstream = client.get(url, headers=headers)
+        except httpx.HTTPError as exc:
+            raise HTTPException(
+                status_code=502, detail=f"MangaDex cover fetch failed: {exc}"
+            ) from exc
+
+    if upstream.status_code != 200:
+        raise HTTPException(status_code=404, detail="Cover image not found")
+
+    return Response(
+        content=upstream.content,
+        media_type=upstream.headers.get("content-type", "image/jpeg"),
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
+
+
+@router.get("/years", response_model=list[int])
+def list_media_years(
+    category: Annotated[CategoryCode | None, Query(description="Код категории")] = None,
+    db: Session = Depends(get_db),
+) -> list[int]:
+    return media_service.list_available_years(db, category=category)
+
+
+@router.get("/formats", response_model=list[FormatCountRead])
+def list_media_formats(
+    category: Annotated[CategoryCode | None, Query(description="Код категории")] = None,
+    include_archived: Annotated[bool, Query(description="Включать скрытые со статусом 'Не хочу'")] = False,
+    db: Session = Depends(get_db),
+) -> list[FormatCountRead]:
+    rows = media_service.list_available_formats(
+        db, category=category, include_archived=include_archived
+    )
+    return [FormatCountRead(format=fmt, count=cnt) for fmt, cnt in rows]
+
+
+@router.get("/{media_id}", response_model=MediaItemRead)
+def get_media(media_id: int, db: Session = Depends(get_db)) -> MediaItemRead:
+    item = media_service.get_media(db, media_id)
+    return media_service.media_item_to_read(item)
+
+
+@router.patch("/{media_id}/library", response_model=LibraryEntryRead)
+def update_library(
+    media_id: int, payload: LibraryEntryUpdate, db: Session = Depends(get_db)
+) -> LibraryEntryRead:
+    if not payload.model_fields_set:
+        raise HTTPException(
+            status_code=422,
+            detail="At least one of status, is_favorite, personal_note is required.",
+        )
+    entry = media_service.update_library(db, media_id, payload)
+    return media_service.library_entry_to_read(entry, media_id)
