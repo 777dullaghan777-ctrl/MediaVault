@@ -33,57 +33,48 @@
 
 ---
 
-## Быстрый старт (установка)
+## Быстрый старт (Windows — в один клик)
 
-### Требования
-- **Python 3.11+**
-- **Node.js 18+** и `npm`
-- **Microsoft Edge / Google Chrome / Brave** (для режима отдельного окна на Windows)
+### Что нужно на компьютере
+- **Python 3.11+** ([python.org/downloads](https://www.python.org/downloads/) — при установке поставьте галочку *«Add python.exe to PATH»*)
+- **Node.js 18+ LTS** ([nodejs.org](https://nodejs.org/))
+- **Microsoft Edge / Google Chrome / Brave** (для отдельного окна приложения)
 
-### 1. Клонируйте репозиторий
+### Установка и запуск за 3 шага
+1. **Скачайте проект**: нажмите зелёную кнопку **Code → Download ZIP** на GitHub и распакуйте архив в любую удобную папку (например, `C:\MediaVault`).
+2. **Установите в один клик**: дважды кликните по файлу **`install.bat`**.
+   - Скрипт сам создаст изолированное окружение **строго внутри папки с приложением**, установит зависимости, соберёт интерфейс, подготовит файл `.env` и предложит сразу запустить MediaVault.
+   - Системные файлы Windows и реестр не затрагиваются. Удалить приложение можно простым удалением папки.
+3. **Запускайте как обычную программу**: в дальнейшем просто делайте двойной клик по **`MediaVault.bat`** (или **`MediaVault.vbs`** для тихого запуска без окна консоли).
+   - При первом запуске локальная база `data/mediavault.db` создаётся автоматически.
+   - Приложение работает локально на `127.0.0.1:8000` (извне к нему подключиться нельзя).
+
+<details>
+<summary>Ручная установка (для macOS / Linux или через терминал)</summary>
+
 ```bash
 git clone https://github.com/<ваш-логин>/MediaVault.git
 cd MediaVault
-```
 
-### 2. Настройте Python-окружение (backend)
-**Windows (PowerShell):**
-```powershell
-python -m venv backend\.venv
-backend\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
-```
-
-**macOS / Linux:**
-```bash
+# 1. Backend
 python3 -m venv backend/.venv
 backend/.venv/bin/pip install -r backend/requirements.txt
-```
 
-### 3. Соберите интерфейс (frontend)
-```bash
+# 2. Frontend
 cd frontend
 npm ci
 npm run build
 cd ..
+
+# 3. Конфигурация (опционально)
+cp .env.example .env
+
+# 4. Запуск
+backend/.venv/bin/uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000
 ```
+Затем откройте в браузере `http://127.0.0.1:8000/`. На Windows для запуска в обычном браузере также доступны `scripts\start.bat` и `scripts\stop.bat`.
 
-### 4. Создайте файл конфигурации `.env` (опционально)
-Скопируйте `.env.example` в `.env`:
-```powershell
-Copy-Item .env.example .env
-```
-Заполните нужные ключи (TMDB, RAWG, ИИ-провайдер). Файл `.env` добавлен в `.gitignore` и никогда не попадёт в Git.
-
-### 5. Запустите приложение
-- **Windows (отдельное окно приложения):** запустите двойным кликом `MediaVault.bat` (или `MediaVault.vbs` для тихого запуска без окна консоли).
-- **Windows (в обычном браузере):** запустите `scripts\start.bat`, остановка — `scripts\stop.bat`.
-- **macOS / Linux:**
-  ```bash
-  backend/.venv/bin/uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000
-  ```
-  Затем откройте в браузере `http://127.0.0.1:8000/`.
-
-> При первом запуске база `data/mediavault.db` и все таблицы создаются автоматически через миграции Alembic.
+</details>
 
 ---
 
@@ -200,6 +191,7 @@ MediaVault/
 │       └── pages/            # Обзор, каталог, детальная карточка, рекомендации, настройки
 ├── scripts/                  # Скрипты запуска, остановки, бэкапа и десктоп-окна
 ├── data/                     # Локальная БД, логи и бэкапы (в .gitignore)
+├── install.bat               # Установка зависимостей и сборка в один клик (Windows)
 ├── MediaVault.bat            # Запуск в отдельном окне (Windows)
 ├── MediaVault.vbs            # Тихий запуск без консоли (Windows)
 ├── .env.example              # Шаблон конфигурации
