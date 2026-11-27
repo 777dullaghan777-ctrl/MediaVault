@@ -3,11 +3,26 @@
 from __future__ import annotations
 
 from datetime import date, datetime
+import re
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, TypeAdapter, field_validator, model_validator
 
 from app.database.models import CategoryCode, LibraryStatus
+
+_HTTP_URL_ADAPTER = TypeAdapter(HttpUrl)
+_LOCAL_UPLOAD_URL_RE = re.compile(r"^/api/v1/media/uploads/[a-f0-9]{32}\.(?:jpg|png|webp|gif|avif)$")
+
+
+def _validate_media_image_url(value: object) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    if _LOCAL_UPLOAD_URL_RE.fullmatch(text):
+        return text
+    return str(_HTTP_URL_ADAPTER.validate_python(text))
 
 # --- reusable types ---------------------------------------------------------
 
@@ -117,15 +132,34 @@ class MediaItemCreate(_EmptyStrToNoneMixin, BaseModel):
     description: str | None = None
     release_date: date | None = None
     release_year: int | None = Field(default=None, ge=1800, le=2100)
-    image_url: HttpUrl | None = None
+    image_url: str | None = None
     rating: float | None = Field(default=None, ge=0.0, le=10.0)
-    logo_url: HttpUrl | None = None
-    backdrop_url: HttpUrl | None = None
-    screenshots: list[HttpUrl] = Field(default_factory=list)
+    logo_url: str | None = None
+    backdrop_url: str | None = None
+    screenshots: list[str] = Field(default_factory=list)
     source_format: str | None = Field(default=None, max_length=32)
     publication_status: str | None = Field(default=None, max_length=32)
     external_source: str | None = Field(default=None, max_length=32)
     external_id: str | None = Field(default=None, max_length=128)
+
+    @field_validator("image_url", "logo_url", "backdrop_url", mode="before")
+    @classmethod
+    def _validate_single_url(cls, value):
+        return _validate_media_image_url(value)
+
+    @field_validator("screenshots", mode="before")
+    @classmethod
+    def _validate_screenshots(cls, value):
+        if value is None:
+            return []
+        if not isinstance(value, list):
+            raise ValueError("screenshots must be a list of URLs")
+        result: list[str] = []
+        for entry in value:
+            validated = _validate_media_image_url(entry)
+            if validated is not None:
+                result.append(validated)
+        return result
 
     @field_validator("title_ru")
     @classmethod
@@ -134,6 +168,18 @@ class MediaItemCreate(_EmptyStrToNoneMixin, BaseModel):
         if not stripped:
             raise ValueError("title_ru must not be empty")
         return stripped
+
+
+class ImageUploadRequest(BaseModel):
+    data_base64: str = Field(min_length=1)
+    filename: str | None = Field(default=None, max_length=255)
+
+
+class ImageUploadResponse(BaseModel):
+    url: str
+    filename: str
+    size_bytes: int
+    content_type: str
 
 
 class MediaItemRead(BaseModel):

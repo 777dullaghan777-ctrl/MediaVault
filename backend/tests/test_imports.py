@@ -41,11 +41,6 @@ from app.importers.base import (
     default_error_classifier,
     pc_game_eligibility,
 )
-from app.importers.rawg import (
-    RAWG_API_BASE_URL,
-    RAWG_GAMES_PATH,
-    RawgAdapter,
-)
 from app.importers.tmdb import TmdbAdapter
 from app.schemas.imports import ImportJobStatus
 from app.services.import_service import (
@@ -161,28 +156,6 @@ def _bootstrapped_db():
 
 
 # --- safe stub adapters ------------------------------------------------------
-
-
-def test_rawg_stub_declares_official_urls_and_refuses_to_go_live():
-    assert RAWG_API_BASE_URL == "https://api.rawg.io/api"
-    assert RAWG_GAMES_PATH == "/games"
-
-    unconfigured = RawgAdapter()
-    assert unconfigured.health().status == AdapterHealthStatus.NOT_CONFIGURED
-
-    configured = RawgAdapter(api_key=uid("key"))
-    health = configured.health()
-    assert health.status == AdapterHealthStatus.AVAILABLE
-    assert health.source == "rawg"
-
-
-def test_rawg_stub_without_key_raises_configuration_error():
-    adapter = RawgAdapter()
-    cursor = PageCursor(page=1, page_size=20)
-    with pytest.raises(AdapterNotConfiguredError):
-        adapter.enumerate_pages(cursor)
-    with pytest.raises(AdapterNotConfiguredError):
-        adapter.normalize({"id": 1})
 
 
 def test_anilist_stub_declares_official_url_and_refuses_to_go_live():
@@ -647,12 +620,12 @@ def test_api_create_unknown_source_is_422():
 
 def test_api_run_unconfigured_adapter_is_501():
     svc = ImportService(retry_delay_seconds=0.0)
-    svc.register_adapter(RawgAdapter(api_key=None))
+    svc.register_adapter(TmdbAdapter(api_key=None, access_token=None))
     client = _make_api_client(svc)
-    job = client.post("/imports", json={"source": "rawg", "max_items": 5}).json()
+    job = client.post("/imports", json={"source": "tmdb", "max_items": 5}).json()
     response = client.post(f"/imports/{job['id']}/run")
     assert response.status_code == 501
-    assert "rawg" in response.json()["detail"]
+    assert "tmdb" in response.json()["detail"]
 
 
 def test_api_run_unknown_job_is_404():
@@ -816,47 +789,6 @@ def test_anilist_adapter_enumerate_and_normalize():
     )
     assert [r["id"] for r in cutoff_page.records] == [201]
     assert cutoff_page.next_cursor is None
-
-
-def test_rawg_adapter_pc_only_and_excludes_dlc():
-    def fake_transport(url: str, params: dict) -> dict:
-        return {
-            "next": None,
-            "results": [
-                {
-                    "id": 3498,
-                    "name": "Grand Theft Auto V",
-                    "name_original": "Grand Theft Auto V",
-                    "released": "2013-09-17",
-                    "background_image": "https://media.rawg.io/gtav.jpg",
-                    "metacritic": 96,
-                    "parent_platforms": [{"platform": {"slug": "pc"}}, {"platform": {"slug": "playstation"}}],
-                    "short_screenshots": [{"image": "https://media.rawg.io/s1.jpg"}],
-                    "parents_count": 0,
-                },
-                {
-                    "id": 99999,
-                    "name": "Some Game: Season Pass",
-                    "parent_platforms": [{"platform": {"slug": "pc"}}],
-                    "parents_count": 1,
-                },
-                {
-                    "id": 88888,
-                    "name": "Console Exclusive",
-                    "parent_platforms": [{"platform": {"slug": "playstation"}}],
-                    "parents_count": 0,
-                },
-            ],
-        }
-
-    adapter = RawgAdapter(api_key="test-key", transport=fake_transport)
-    page = adapter.enumerate_pages(PageCursor(page=1, page_size=20))
-    items = [adapter.normalize(rec) for rec in page.records]
-    assert adapter.eligibility(items[0]) is True
-    assert items[0].rating == 9.6
-    assert len(items[0].screenshots) == 1
-    assert adapter.eligibility(items[1]) is False  # DLC
-    assert adapter.eligibility(items[2]) is False  # non-PC
 
 
 def test_tmdb_adapter_routes_movies_series_and_animation():

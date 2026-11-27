@@ -542,3 +542,78 @@ def test_mangadex_cover_proxy_rejects_invalid_paths(client):
         == 422
     )
 
+
+
+def test_upload_image_and_create_custom_card_with_screenshots(client, tmp_path, monkeypatch):
+    import base64
+    from app.api import media as media_api
+
+    monkeypatch.setattr(media_api, "UPLOADS_DIR", tmp_path / "uploads")
+
+    # Minimal valid 1x1 PNG
+    tiny_png = (
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+        b"\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc`\x00\x00"
+        b"\x00\x02\x00\x01H\xaf\xa4q\x00\x00\x00\x00IEND\xaeB`\x82"
+    )
+    b64_png = "data:image/png;base64," + base64.b64encode(tiny_png).decode("ascii")
+
+    # 1. Reject non-image bytes
+    bad_resp = client.post(
+        "/api/v1/media/upload-image",
+        json={"data_base64": base64.b64encode(b"not-an-image").decode("ascii")},
+    )
+    assert bad_resp.status_code == 422
+
+    # 2. Upload cover + screenshot
+    up_cover = client.post(
+        "/api/v1/media/upload-image",
+        json={"data_base64": b64_png, "filename": "cover.png"},
+    )
+    assert up_cover.status_code == 201, up_cover.text
+    cover_url = up_cover.json()["url"]
+    assert cover_url.startswith("/api/v1/media/uploads/")
+
+    up_shot = client.post(
+        "/api/v1/media/upload-image",
+        json={"data_base64": b64_png, "filename": "shot1.png"},
+    )
+    assert up_shot.status_code == 201, up_shot.text
+    shot_url = up_shot.json()["url"]
+
+    # 3. Verify uploaded image is served back
+    served = client.get(cover_url)
+    assert served.status_code == 200
+    assert served.headers["content-type"].startswith("image/png")
+    assert served.content == tiny_png
+
+    # 4. Create custom card with local cover, local screenshot, and future release date
+    created = client.post(
+        "/api/v1/media",
+        json={
+            "category": "game",
+            "title_ru": "Ожидаемая инди-игра",
+            "title_original": "Upcoming Indie",
+            "release_date": "2027-11-15",
+            "description": "Своя карточка для анонсированного релиза.",
+            "image_url": cover_url,
+            "screenshots": [shot_url, "https://example.com/extra-shot.jpg"],
+        },
+    )
+    assert created.status_code == 201, created.text
+    body = created.json()
+    assert body["image_url"] == cover_url
+    assert body["screenshots"] == [shot_url, "https://example.com/extra-shot.jpg"]
+    assert body["release_year"] == 2027
+
+    lib = client.patch(
+        f"/api/v1/media/{body['id']}/library",
+        json={
+            "status": "want_to_play",
+            "is_favorite": True,
+            "personal_note": "Очень жду релиз!",
+        },
+    )
+    assert lib.status_code == 200, lib.text
+    assert lib.json()["status"] == "want_to_play"
+    assert lib.json()["personal_note"] == "Очень жду релиз!"

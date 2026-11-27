@@ -30,11 +30,6 @@ from app.importers.base import (
     pc_game_eligibility,
 )
 from app.importers.mangadex import MANGADEX_API_BASE_URL, MangaDexAdapter
-from app.importers.rawg import (
-    RAWG_API_BASE_URL,
-    RAWG_GAMES_PATH,
-    RawgAdapter,
-)
 from app.importers.tmdb import TMDB_API_BASE_URL, TmdbAdapter
 
 __all__ = [
@@ -42,8 +37,6 @@ __all__ = [
     "ANILIST_API_URL",
     "MANGADEX_API_BASE_URL",
     "PC_PLATFORM_SLUG",
-    "RAWG_API_BASE_URL",
-    "RAWG_GAMES_PATH",
     "TMDB_API_BASE_URL",
     "AdapterHealth",
     "AdapterHealthStatus",
@@ -61,7 +54,6 @@ __all__ = [
     "RateLimitInfo",
     "RateLimitPolicy",
     "RawRecord",
-    "RawgAdapter",
     "TmdbAdapter",
     "TransientImportError",
     "default_error_classifier",

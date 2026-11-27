@@ -36,6 +36,7 @@ data/backups/
 data/logs/*.log
 data/run/*.pid
 data/desktop_profile/
+data/uploads/
 
 # Environment & secrets
 .env

@@ -2,19 +2,26 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import math
 import re
 from typing import Annotated
+import uuid
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
+from app.config import DATA_DIR
 from app.database.models import CategoryCode
 from app.database.session import get_db
 from app.importers.base import resolve_outbound_proxy
 from app.schemas.media import (
     FormatCountRead,
+    ImageUploadRequest,
+    ImageUploadResponse,
     LibraryEntryRead,
     LibraryEntryUpdate,
     MediaItemCreate,
@@ -91,6 +98,87 @@ def list_media(
 def create_media(payload: MediaItemCreate, db: Session = Depends(get_db)) -> MediaItemRead:
     item = media_service.create_media(db, payload)
     return media_service.media_item_to_read(item)
+
+
+UPLOADS_DIR = DATA_DIR / "uploads"
+MAX_UPLOAD_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MB
+_UPLOAD_FILENAME_RE = re.compile(r"^[a-f0-9]{32}\.(?:jpg|png|webp|gif|avif)$")
+_UPLOAD_MIME_BY_EXT: dict[str, str] = {
+    "jpg": "image/jpeg",
+    "png": "image/png",
+    "webp": "image/webp",
+    "gif": "image/gif",
+    "avif": "image/avif",
+}
+
+
+def _detect_image_format(raw: bytes) -> tuple[str, str] | None:
+    if raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png", "image/png"
+    if raw.startswith(b"\xff\xd8\xff"):
+        return "jpg", "image/jpeg"
+    if raw.startswith((b"GIF87a", b"GIF89a")):
+        return "gif", "image/gif"
+    if len(raw) >= 12 and raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+        return "webp", "image/webp"
+    if len(raw) >= 12 and raw[4:8] == b"ftyp" and raw[8:12] in (b"avif", b"avis"):
+        return "avif", "image/avif"
+    return None
+
+
+@router.post("/upload-image", response_model=ImageUploadResponse, status_code=status.HTTP_201_CREATED)
+def upload_media_image(payload: ImageUploadRequest) -> ImageUploadResponse:
+    """Save a user-uploaded cover or screenshot image locally under data/uploads/."""
+    raw_b64 = payload.data_base64.strip()
+    if raw_b64.startswith("data:") and "," in raw_b64:
+        raw_b64 = raw_b64.split(",", 1)[1].strip()
+    try:
+        raw_bytes = base64.b64decode(raw_b64, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise HTTPException(status_code=422, detail="Некорректные данные изображения (base64).") from exc
+
+    if not raw_bytes:
+        raise HTTPException(status_code=422, detail="Пустой файл изображения.")
+    if len(raw_bytes) > MAX_UPLOAD_IMAGE_BYTES:
+        raise HTTPException(status_code=413, detail="Изображение превышает лимит 10 МБ.")
+
+    detected = _detect_image_format(raw_bytes)
+    if detected is None:
+        raise HTTPException(
+            status_code=422,
+            detail="Неподдерживаемый формат. Поддерживаются JPG, PNG, WebP, GIF и AVIF.",
+        )
+
+    ext, mime = detected
+    file_name = f"{uuid.uuid4().hex}.{ext}"
+    UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+    (UPLOADS_DIR / file_name).write_bytes(raw_bytes)
+    return ImageUploadResponse(
+        url=f"/api/v1/media/uploads/{file_name}",
+        filename=file_name,
+        size_bytes=len(raw_bytes),
+        content_type=mime,
+    )
+
+
+@router.get("/uploads/{file_name}")
+def get_uploaded_media_image(file_name: str) -> FileResponse:
+    """Serve a locally uploaded cover/screenshot image."""
+    if not _UPLOAD_FILENAME_RE.fullmatch(file_name):
+        raise HTTPException(status_code=422, detail="Недопустимое имя файла изображения.")
+    target = (UPLOADS_DIR / file_name).resolve()
+    try:
+        target.relative_to(UPLOADS_DIR.resolve())
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Недопустимый путь файла.") from exc
+    if not target.is_file():
+        raise HTTPException(status_code=404, detail="Изображение не найдено.")
+    ext = file_name.rsplit(".", 1)[-1].lower()
+    return FileResponse(
+        target,
+        media_type=_UPLOAD_MIME_BY_EXT.get(ext, "application/octet-stream"),
+        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+    )
 
 
 _TMDB_IMAGE_SIZES = {"w500", "w1280", "original"}

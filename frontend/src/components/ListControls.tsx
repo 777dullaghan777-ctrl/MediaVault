@@ -297,7 +297,7 @@ export function ListControls({
           className={createOpen ? 'active' : ''}
           onClick={onToggleCreate}
         >
-          {createOpen ? 'Закрыть форму' : '+ Добавить'}
+          {createOpen ? 'Закрыть форму' : '+ Своя карточка'}
         </button>
       )}
     </div>

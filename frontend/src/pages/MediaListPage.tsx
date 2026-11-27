@@ -2,18 +2,16 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { Link, useLocation, useNavigationType, useSearchParams } from 'react-router-dom';
 import { api } from '../api/client';
 import {
-  VISIBLE_CATEGORY_CODES,
   type CategoryCode,
   type ExperienceSettings,
   type LibraryStatus,
   type MediaItem,
-  type MediaItemCreate,
   type MediaListQuery,
   type PublicationStatusFilter,
   type StatusFilterQuery,
 } from '../api/types';
 import { BackToTop } from '../components/BackToTop';
-import { CATEGORY_LABELS } from '../components/CategoryNav';
+import { CreateMediaForm } from '../components/CreateMediaForm';
 import {
   ExternalCatalogSearch,
   type ExternalSourceCode,
@@ -29,7 +27,6 @@ import {
   updateListScroll,
 } from '../lib/listStateCache';
 import {
-  SOURCE_FORMAT_LABELS_RU,
   buildPaginationItems,
   canGoToPage,
   displayPage,
@@ -176,20 +173,10 @@ export function MediaListPage({
 
   const [createOpen, setCreateOpen] = useState(false);
   const [externalSearchOpen, setExternalSearchOpen] = useState(false);
-  const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [createdNotice, setCreatedNotice] = useState<string | null>(null);
+  const [createdCardId, setCreatedCardId] = useState<number | null>(null);
   const [backfillingStatuses, setBackfillingStatuses] = useState(false);
-
-  const [newCategory, setNewCategory] = useState<CategoryCode>(fixedCategory ?? 'movie');
-  const [newTitleRu, setNewTitleRu] = useState('');
-  const [newTitleOriginal, setNewTitleOriginal] = useState('');
-  const [newYear, setNewYear] = useState('');
-  const [newRating, setNewRating] = useState('');
-  const [newImageUrl, setNewImageUrl] = useState('');
-  const [newDescription, setNewDescription] = useState('');
-  const [newPubStatus, setNewPubStatus] = useState('');
-  const [newSourceFormat, setNewSourceFormat] = useState('manga');
 
   const { data: yearsData } = useAsync(
     () => api.listYears(fixedCategory ?? query.category),
@@ -474,64 +461,6 @@ export function MediaListPage({
     localStorage.setItem('mv_infinite_scroll', checked ? '1' : '0');
   }
 
-  async function handleCreateSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    const trimmedTitle = newTitleRu.trim();
-    if (!trimmedTitle) {
-      setCreateError('Укажите название произведения.');
-      return;
-    }
-    const payload: MediaItemCreate = {
-      category: fixedCategory ?? newCategory,
-      title_ru: trimmedTitle,
-      title_original: newTitleOriginal.trim() || null,
-      description: newDescription.trim() || null,
-      image_url: newImageUrl.trim() || null,
-      source_format: (fixedCategory ?? newCategory) === 'manga' ? newSourceFormat || null : null,
-      publication_status: (fixedCategory ?? newCategory) === 'manga' ? newPubStatus || null : null,
-    };
-    if (newYear.trim()) {
-      const parsedYear = Number(newYear.trim());
-      if (!Number.isInteger(parsedYear) || parsedYear < 1800 || parsedYear > 2100) {
-        setCreateError('Год выхода должен быть целым числом от 1800 до 2100.');
-        return;
-      }
-      payload.release_year = parsedYear;
-    }
-    if (newRating.trim()) {
-      const parsedRating = Number(newRating.trim().replace(',', '.'));
-      if (!Number.isFinite(parsedRating) || parsedRating < 0 || parsedRating > 10) {
-        setCreateError('Рейтинг должен быть числом от 0 до 10.');
-        return;
-      }
-      payload.rating = parsedRating;
-    }
-
-    setCreating(true);
-    setCreateError(null);
-    setCreatedNotice(null);
-    try {
-      const created = await api.createMedia(payload);
-      setNewTitleRu('');
-      setNewTitleOriginal('');
-      setNewYear('');
-      setNewRating('');
-      setNewImageUrl('');
-      setNewDescription('');
-      setNewPubStatus('');
-      setNewSourceFormat('manga');
-      setCreateOpen(false);
-      setCreatedNotice(`Добавлено произведение «${created.title_ru}».`);
-      invalidateAllListSnapshots();
-      reload();
-      reloadFormats();
-    } catch (err) {
-      setCreateError(err instanceof Error ? err.message : 'Не удалось добавить произведение');
-    } finally {
-      setCreating(false);
-    }
-  }
-
   async function handleBackfillMangaStatuses() {
     setBackfillingStatuses(true);
     setCreateError(null);
@@ -645,129 +574,32 @@ export function MediaListPage({
         />
       )}
 
-      {createdNotice && <div className="banner banner--success">{createdNotice}</div>}
+      {createdNotice && (
+        <div className="banner banner--success">
+          <span>{createdNotice}</span>
+          {createdCardId !== null && (
+            <>
+              {' '}
+              <Link to={`/media/${createdCardId}`}>Открыть карточку →</Link>
+            </>
+          )}
+        </div>
+      )}
       {!createOpen && createError && <div className="banner banner--error">{createError}</div>}
 
       {createOpen && (
-        <form className="panel-card section-block" onSubmit={handleCreateSubmit}>
-          <h2>Добавить произведение</h2>
-          <div className="form-grid">
-            {!fixedCategory && (
-              <label>
-                Категория
-                <select
-                  value={newCategory}
-                  onChange={(e) => setNewCategory(e.target.value as CategoryCode)}
-                >
-                  {VISIBLE_CATEGORY_CODES.map((code) => (
-                    <option key={code} value={code}>
-                      {CATEGORY_LABELS[code]}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            <label>
-              Название (рус.) *
-              <input
-                type="text"
-                required
-                value={newTitleRu}
-                onChange={(e) => setNewTitleRu(e.target.value)}
-                placeholder="Например, Ковбой Бибоп"
-              />
-            </label>
-            <label>
-              Оригинальное название
-              <input
-                type="text"
-                value={newTitleOriginal}
-                onChange={(e) => setNewTitleOriginal(e.target.value)}
-                placeholder="Cowboy Bebop"
-              />
-            </label>
-            <label>
-              Год выхода
-              <input
-                type="number"
-                min={1800}
-                max={2100}
-                value={newYear}
-                onChange={(e) => setNewYear(e.target.value)}
-                placeholder="1998"
-              />
-            </label>
-            <label>
-              Рейтинг (0–10)
-              <input
-                type="number"
-                step="0.1"
-                min={0}
-                max={10}
-                value={newRating}
-                onChange={(e) => setNewRating(e.target.value)}
-                placeholder="8.9"
-              />
-            </label>
-            <label>
-              URL постера
-              <input
-                type="url"
-                value={newImageUrl}
-                onChange={(e) => setNewImageUrl(e.target.value)}
-                placeholder="https://..."
-              />
-            </label>
-            {(fixedCategory ?? newCategory) === 'manga' && (
-              <>
-                <label>
-                  Формат
-                  <select
-                    value={newSourceFormat}
-                    onChange={(e) => setNewSourceFormat(e.target.value)}
-                  >
-                    {Object.entries(SOURCE_FORMAT_LABELS_RU).map(([code, label]) => (
-                      <option key={code} value={code}>
-                        {label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  Статус выпуска
-                  <select
-                    value={newPubStatus}
-                    onChange={(e) => setNewPubStatus(e.target.value)}
-                  >
-                    <option value="">Не указан</option>
-                    <option value="completed">Завершено</option>
-                    <option value="ongoing">Выходит (онгоинг)</option>
-                    <option value="hiatus">На паузе</option>
-                    <option value="cancelled">Отменено</option>
-                  </select>
-                </label>
-              </>
-            )}
-          </div>
-          <label className="form-full">
-            Описание
-            <textarea
-              rows={3}
-              value={newDescription}
-              onChange={(e) => setNewDescription(e.target.value)}
-              placeholder="Краткое описание…"
-            />
-          </label>
-          {createError && <p className="error">{createError}</p>}
-          <div className="panel-card__actions">
-            <button type="submit" disabled={creating}>
-              {creating ? 'Сохранение…' : 'Сохранить'}
-            </button>
-            <button type="button" onClick={() => setCreateOpen(false)}>
-              Отмена
-            </button>
-          </div>
-        </form>
+        <CreateMediaForm
+          defaultCategory={fixedCategory ?? query.category ?? 'game'}
+          onCreated={(created) => {
+            setCreateOpen(false);
+            setCreatedCardId(created.id);
+            setCreatedNotice(`Создана карточка «${created.title_ru}».`);
+            invalidateAllListSnapshots();
+            reload();
+            reloadFormats();
+          }}
+          onCancel={() => setCreateOpen(false)}
+        />
       )}
 
       {loading && (

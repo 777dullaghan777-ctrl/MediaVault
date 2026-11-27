@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api/client';
-import { VISIBLE_CATEGORY_CODES, type AdapterInfo } from '../api/types';
+import { VISIBLE_CATEGORY_CODES, type AdapterInfo, type MediaItem } from '../api/types';
+import { CreateMediaForm } from '../components/CreateMediaForm';
 import { MediaCard } from '../components/MediaCard';
 import { useAsync } from '../hooks/useAsync';
+import { invalidateAllListSnapshots } from '../lib/listStateCache';
 import { worksCountLabel } from '../lib/mediaView';
 
 interface Props {
@@ -12,7 +14,6 @@ interface Props {
 
 const SOURCE_LABELS: Record<string, string> = {
   steam: 'Steam (PC-игры)',
-  rawg: 'RAWG (Игры)',
   anilist: 'AniList (Аниме)',
   tmdb: 'TMDB (Кино и сериалы)',
   mangadex: 'MangaDex (Манга, манхва, комиксы)',
@@ -27,6 +28,8 @@ const ADAPTER_STATUS_LABELS: Record<AdapterInfo['status'], string> = {
 
 export function DashboardPage({ names }: Props) {
   const [reloadKey, setReloadKey] = useState(0);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [createdItem, setCreatedItem] = useState<MediaItem | null>(null);
   const [syncingSource, setSyncingSource] = useState<string | null>(null);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
@@ -67,6 +70,16 @@ export function DashboardPage({ names }: Props) {
           </p>
         </div>
         <div className="page-header__actions">
+          <button
+            type="button"
+            className={createOpen ? 'active' : 'btn-primary'}
+            onClick={() => {
+              setCreateOpen((open) => !open);
+              setCreatedItem(null);
+            }}
+          >
+            {createOpen ? 'Закрыть форму' : '+ Своя карточка'}
+          </button>
           <Link to="/catalog" className="btn-link">
             Весь каталог
           </Link>
@@ -78,6 +91,25 @@ export function DashboardPage({ names }: Props) {
           </Link>
         </div>
       </div>
+
+      {createdItem && (
+        <div className="banner banner--success" style={{ marginBottom: '16px' }}>
+          <span>Создана карточка «{createdItem.title_ru}».</span>{' '}
+          <Link to={`/media/${createdItem.id}`}>Открыть карточку →</Link>
+        </div>
+      )}
+
+      {createOpen && (
+        <CreateMediaForm
+          onCreated={(item) => {
+            setCreatedItem(item);
+            setCreateOpen(false);
+            invalidateAllListSnapshots();
+            setReloadKey((k) => k + 1);
+          }}
+          onCancel={() => setCreateOpen(false)}
+        />
+      )}
 
       {statsLoading && <p className="muted">Загрузка сводки…</p>}
       {statsError && (

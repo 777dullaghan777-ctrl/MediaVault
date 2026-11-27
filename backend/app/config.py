@@ -29,7 +29,6 @@ class Settings(BaseSettings):
     )
 
     database_url: str = DEFAULT_DATABASE_URL
-    rawg_api_key: str | None = None
     tmdb_access_token: str | None = None
     tmdb_api_key: str | None = None
     proxy_url: str | None = None

@@ -7,7 +7,6 @@ import { invalidateAllListSnapshots } from '../lib/listStateCache';
 
 const SOURCE_LABELS: Record<string, string> = {
   steam: 'Steam (PC-игры)',
-  rawg: 'RAWG (PC-игры)',
   tmdb: 'TMDB (Фильмы, сериалы, мультфильмы, аниме)',
   mangadex: 'MangaDex (Манга, манхва, комиксы)',
 };

@@ -16,6 +16,7 @@ import type {
   ExternalImportItemRequest,
   ExternalSearchResponse,
   FormatCount,
+  ImageUploadResponse,
   ImportJob,
   ImportJobCreate,
   ImportJobListResponse,
@@ -124,6 +125,12 @@ export const api = {
 
   createMedia: (payload: MediaItemCreate) =>
     request<MediaItem>('/media', { method: 'POST', body: JSON.stringify(payload) }),
+
+  uploadMediaImage: (dataBase64: string, filename?: string) =>
+    request<ImageUploadResponse>('/media/upload-image', {
+      method: 'POST',
+      body: JSON.stringify({ data_base64: dataBase64, filename }),
+    }),
 
   updateLibrary: (mediaId: number, payload: LibraryUpdate) =>
     request<LibraryUpdate & { media_id: number }>(`/media/${mediaId}/library`, {

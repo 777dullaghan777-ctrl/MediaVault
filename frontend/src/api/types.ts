@@ -170,6 +170,13 @@ export interface MediaItemCreate {
   publication_status?: string | null;
 }
 
+export interface ImageUploadResponse {
+  url: string;
+  filename: string;
+  size_bytes: number;
+  content_type: string;
+}
+
 export const SORT_FIELD_LABELS_RU: Record<SortField, string> = {
   created_at: 'По дате добавления',
   updated_at: 'По дате изменения',
